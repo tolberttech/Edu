@@ -99,4 +99,4 @@ server/   index.js (HTTP)  api.js (routes)  access.js (permissions)  twostep.js 
 public/   app.css  sw.js  js/store.js (saved data and queue)  js/ui.js  js/learn.js  js/teach.js  js/admin.js  js/twostep.js  js/qr.js
 ```
 
-No build step and no packages. `npm test` runs the server tests. `npm run test:browser` drives the app in Chromium and needs Playwright; if it is installed elsewhere, set `PLAYWRIGHT_FROM` to that folder.
+No build step and no packages. `npm test` runs the server tests. `npm run test:browser` drives the app in Chromium and needs Playwright; if it is installed elsewhere, set `PLAYWRIGHT_FROM` to that folder, ending with `/`. GitHub runs both on every pull request and every change to `main` (`.github/workflows/tests.yml`).
