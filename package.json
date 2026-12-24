@@ -1,0 +1,16 @@
+{
+  "name": "liberia-learns",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline-first education and training platform for schools and public-service training in Liberia",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "demo": "node --disable-warning=ExperimentalWarning server/cli.js demo && DB_FILE=data/demo.db npm start",
+    "admin": "node --disable-warning=ExperimentalWarning server/cli.js admin",
+    "backup": "node --disable-warning=ExperimentalWarning server/cli.js backup",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "test:browser": "node --disable-warning=ExperimentalWarning test/browser.mjs"
+  }
+}
