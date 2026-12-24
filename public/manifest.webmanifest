@@ -1,0 +1,9 @@
+{
+  "name": "Liberia Learns", "short_name": "Learns", "start_url": "/", "scope": "/", "display": "standalone",
+  "background_color": "#f5f6fa", "theme_color": "#1d2a63", "lang": "en",
+  "description": "Lessons, quizzes and training for schools and public service. Works offline.",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
