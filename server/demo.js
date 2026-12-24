@@ -116,7 +116,7 @@ export async function seedDemo(db) {
     });
     for (const [username, name, role, place, county] of DEMO_USERS) {
       ids[username] = uuid();
-      db.run('INSERT INTO users VALUES(?,?,?,?,?,?,?,?,0,1,?,?,?)', ids[username], username, name, role, place === undefined ? null : places[place], county ?? null, null, hash, now, now - 3 * DAY, now - 60 * DAY);
+      db.run('INSERT INTO users(id,username,name,role,institution_id,county,phone,password_hash,must_change,active,privacy_at,last_seen,created_at) VALUES(?,?,?,?,?,?,?,?,0,1,?,?,?)', ids[username], username, name, role, place === undefined ? null : places[place], county ?? null, null, hash, now, now - 3 * DAY, now - 60 * DAY);
     }
     COURSES.forEach((c, ci) => {
       const cid = uuid(), itemIds = [];

@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { start as startServer, PW } from './helpers.js';
+import { codeAt, stepNow } from '../server/twostep.js';
 const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM ?? import.meta.url)('playwright');
 
 const browser = await chromium.launch(), errors = [];
@@ -94,7 +95,15 @@ async classroom(t) {
 },
 async admin(t) {
   await step('admin adds people; the new person sets a password and reads the privacy notice', async () => {
-    const { page: a } = await open(t, 'admin', PC); await a.waitForSelector('text=Schools and places'); await shot(a, 'v-admin-reports');
+    const { page: a } = await open(t, 'admin', PC); await a.waitForSelector('canvas.qr');
+    const key = (await a.textContent('#key')).replaceAll(' ', ''); await shot(a, 'twostep-pc');
+    await a.fill('[name=code]', codeAt(key, stepNow())); await a.click('text=Turn on two-step login');
+    await a.waitForSelector('.codes li'); const spare = await a.locator('.codes li').allTextContents(); await shot(a, 'twostep-codes');
+    await a.click('text=I saved my codes'); await a.waitForSelector('text=Schools and places');
+    await a.click('.nav [href="#/me"]'); await a.click('text="Log out"'); await a.waitForSelector('[name=username]');
+    await a.fill('[name=username]', 'admin'); await a.fill('[name=password]', PW); await a.click('text="Log in" >> nth=-1');
+    await a.waitForSelector('h1:has-text("Type your code")'); await shot(a, 'twostep-login'); await a.fill('[name=code]', 'nope'); await a.click('text="Log in" >> nth=-1'); await a.waitForSelector('text=That code is not right');
+    await a.fill('[name=code]', spare[0]); await a.click('text="Log in" >> nth=-1'); await a.waitForSelector('text=Schools and places'); await shot(a, 'v-admin-reports');
     await a.click('.nav >> text=People'); await a.waitForSelector('text=Add people'); await shot(a, 'v-admin-people');
     await a.click('text=Add people'); await a.fill('textarea', 'Blessing Cooper\nMoses Karnga'); await a.click('text=Make accounts');
     await a.waitForSelector('.slip'); await shot(a, 'v-admin-slips');
@@ -107,6 +116,7 @@ async admin(t) {
     await n.waitForSelector('text=Who can see it'); await shot(n, 'privacy'); await n.click('text=I understand'); await n.waitForSelector('text=Join your first class');
     await n.fill('[name=code]', 'heal77'); await n.click('text=Join class'); await n.waitForSelector('text=Preventing malaria');
   });
+  await step('two-step setup on a small phone', async () => { const { page: m } = await open(t, 'school'); await m.waitForSelector('canvas.qr'); await shot(m, 'twostep-phone'); });
   await step('supervisor sees county totals', async () => {
     const { page: v } = await open(t, 'supervisor'); await v.waitForSelector('text=Bong County'); await shot(v, 'supervisor');
     assert.ok(!(await v.textContent('body')).includes('Musu'));

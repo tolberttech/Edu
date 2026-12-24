@@ -2,6 +2,13 @@ import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { start, PW } from './helpers.js';
+import { codeAt, stepNow } from '../server/twostep.js';
+import { matrix } from '../public/js/qr.js';
+import { openDb } from '../server/db.js';
+import { DatabaseSync } from 'node:sqlite';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
 
 let t;
 before(async () => { t = await start(); });
@@ -43,6 +50,77 @@ describe('login', () => {
     assert.equal((await c.get('/home')).status, 403);
     await c.post('/me/privacy');
     assert.equal((await c.get('/home')).status, 200);
+  });
+});
+
+describe('two-step login for admins', () => {
+  let x; before(async () => { x = await start(); }); after(() => x.stop());
+  const row = (u) => x.db.get('SELECT * FROM users WHERE username = ?', u), codeFor = (u, d = 0) => codeAt(row(u).totp_secret, stepNow() + d);
+  const again = (u) => x.db.run('UPDATE users SET totp_last = 0 WHERE username = ?', u);
+  let backup;
+  test('codes match the published standard (RFC 6238)', () => {
+    const key = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+    assert.deepEqual([59, 1111111109, 20000000000].map((s) => codeAt(key, Math.floor(s / 30))), ['287082', '081804', '353130']);
+  });
+  test('an admin can do nothing until it is set up; other roles are not asked', async () => {
+    const c = x.client(); await c.post('/login', { username: 'school', password: PW });
+    for (const p of ['/users', '/reports', '/audit', '/me/export']) assert.equal((await c.get(p)).status, 403, p);
+    const { secret } = (await c.post('/me/two-step/start')).data;
+    assert.equal((await c.post('/me/two-step/confirm', { code: '000000' === codeAt(secret, stepNow()) ? '111111' : '000000' })).status, 400);
+    assert.equal((await c.get('/users')).status, 403);
+    const r = await c.post('/me/two-step/confirm', { code: codeAt(secret, stepNow()) });
+    backup = r.data.backupCodes; assert.equal(backup.length, 8);
+    assert.equal((await c.get('/users')).status, 200);
+    assert.ok(!backup.some((b) => row('school').backup_codes.includes(b.replace('-', ''))));
+    const s = await x.login('student'); assert.equal((await s.get('/home')).status, 200); assert.equal((await s.post('/me/two-step/start')).status, 403);
+  });
+  test('the password alone does not log in; a code works once', async () => {
+    const c = x.client(), r = await c.post('/login', { username: 'school', password: PW });
+    assert.deepEqual([r.data, r.headers.get('set-cookie')], [{ needCode: true }, null]);
+    assert.equal((await c.get('/me')).status, 401);
+    again('school'); const code = codeFor('school');
+    assert.equal((await c.post('/login', { username: 'school', password: 'wrong', code })).status, 401);
+    assert.equal((await c.post('/login', { username: 'school', password: PW, code })).data.ok, true);
+    assert.equal((await x.client().post('/login', { username: 'school', password: PW, code })).status, 401);
+  });
+  test('a backup code works once', async () => {
+    const go = () => x.client().post('/login', { username: 'school', password: PW, code: backup[0].toLowerCase() });
+    assert.equal((await go()).data.ok, true); assert.equal((await go()).status, 401);
+  });
+  test('moving to a new phone needs the password; the old key works until the new one is proved', async () => {
+    const c = await x.login('school'), old = row('school').totp_secret;
+    assert.equal((await c.post('/me/two-step/start')).status, 400);
+    const { secret } = (await c.post('/me/two-step/start', { password: PW })).data;
+    assert.equal(row('school').totp_secret, old);
+    await c.post('/me/two-step/confirm', { code: codeAt(secret, stepNow()) });
+    assert.equal(row('school').totp_secret, secret);
+  });
+  test('guessing codes is blocked, even at once', async () => {
+    again('school'); const right = codeFor('school'), bad = right === '123456' ? '654321' : '123456';
+    const r = await Promise.all(Array.from({ length: 4 }, () => x.client().post('/login', { username: 'school', password: PW, code: bad })));
+    assert.ok(r.every((y) => y.status === 401));
+    await x.client().post('/login', { username: 'school', password: PW, code: bad });
+    assert.equal((await x.client().post('/login', { username: 'school', password: PW, code: right })).status, 429);
+  });
+  test('a platform admin can reset it, a school admin cannot, and it must be set up again', async () => {
+    const boss = await x.login('admin'), teacher = await x.login('teacher');
+    assert.equal((await teacher.post(`/users/${x.ids.school}/two-step-reset`)).status, 403);
+    assert.equal((await boss.post(`/users/${x.ids.school}/two-step-reset`)).status, 200);
+    assert.equal(row('school').totp_secret, null);
+    assert.ok(!JSON.stringify((await boss.get('/users')).data).includes(row('admin').totp_secret));
+  });
+  test('a database from the first release is upgraded', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'edu-')), f = join(dir, 'a.db');
+    try {
+      openDb(f).close();
+      const raw = new DatabaseSync(f); for (const c of ['totp_secret', 'totp_pending', 'totp_last', 'backup_codes']) raw.exec(`ALTER TABLE users DROP COLUMN ${c}`);
+      raw.exec("INSERT INTO users(id,username,name,role,password_hash,created_at) VALUES('1','a','A','admin','x',1)"); raw.close();
+      const db = openDb(f); assert.deepEqual({ ...db.get('SELECT name, totp_last, totp_secret FROM users') }, { name: 'A', totp_last: 0, totp_secret: null }); db.close();
+    } finally { rmSync(dir, { recursive: true }); }
+  });
+  test('the QR code has the right size and refuses text that is too long', () => {
+    assert.equal(matrix('a'.repeat(150)).length, 45);
+    assert.throws(() => matrix('a'.repeat(231)));
   });
 });
 

@@ -150,3 +150,5 @@ summary { cursor: pointer; font-weight: 650; min-height: 44px; display: flex; al
 summary::-webkit-details-marker { display: none; } details[open] > summary + * { margin-top: .5rem; }
 [hidden] { display: none !important; }
 ul.text { gap: .35rem; font-size: 1rem; line-height: 1.5; } ul.text li + li { margin: 0; }
+.qr { width: 14rem; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--r); image-rendering: pixelated; }
+.codes { list-style: none; margin: 0; padding: 1rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .5rem; background: #fff; border: 1px dashed var(--field); border-radius: var(--r); font-size: 1.1rem; }

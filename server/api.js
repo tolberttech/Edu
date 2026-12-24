@@ -2,6 +2,7 @@ import { HttpError, fail, uuid, code, str, int, oneOf, date, image, COUNTIES } f
 import { hashPassword, checkPassword, DUMMY_HASH, tempPassword, checkNewPassword, startSession, Limiter } from './auth.js';
 import { isNational, canManageCourse, isEnrolled, managedCourse, managedUser, creatableRoles, reportScope } from './access.js';
 import { applyOps } from './sync.js';
+import { needsTwoStep, newSecret, matchStep, otpauth, newBackupCodes, useCode, clearTwoStep } from './twostep.js';
 
 const STAFF = ['teacher', 'trainer', 'admin'];
 const TEACHING = ['teacher', 'trainer'];
@@ -18,7 +19,7 @@ export function createApi(db) {
   };
 
   const loginPair = new Limiter(5, MIN15), loginName = new Limiter(30, MIN15), loginIp = new Limiter(150, MIN15);
-  const joinTries = new Limiter(15, MIN15), verifyTries = new Limiter(60, MIN15), pwTries = new Limiter(5, MIN15);
+  const joinTries = new Limiter(15, MIN15), verifyTries = new Limiter(60, MIN15), pwTries = new Limiter(5, MIN15), codeTries = new Limiter(5, MIN15);
 
   const auditFor = (ctx) => (action, detail = '', inst = ctx.user?.institution_id ?? null) =>
     db.run('INSERT INTO audit(at,actor_id,actor,institution_id,action,detail,ip) VALUES(?,?,?,?,?,?,?)',
@@ -27,10 +28,20 @@ export function createApi(db) {
   const publicUser = (u) => ({
     id: u.id, username: u.username, name: u.name, role: u.role, institution: u.institution ?? null, institutionId: u.institution_id,
     county: u.county ?? u.inst_county ?? null, phone: u.phone, mustChange: !!u.must_change, privacyAccepted: !!u.privacy_at,
-    national: isNational(u), creatableRoles: u.role === 'admin' ? creatableRoles(u) : [],
+    national: isNational(u), needsTwoStep: needsTwoStep(u), twoStep: !!u.totp_secret, backupCodesLeft: u.totp_secret ? JSON.parse(u.backup_codes ?? '[]').length : 0, creatableRoles: u.role === 'admin' ? creatableRoles(u) : [],
   });
 
   // ---------- Login and account ----------
+  /** Tries are counted per person, not per connection: someone guessing codes already has the password. */
+  function checkCode(ctx, input) {
+    const { user } = ctx;
+    if (codeTries.blocked(user.id)) fail(429, 'Too many wrong codes. Please wait 15 minutes.');
+    codeTries.add(user.id);
+    const how = useCode(db, user, input);
+    if (!how) { auditFor(ctx)('two-step code wrong'); fail(401, 'That code is not right. Wait for a new code in your app and try again.'); }
+    codeTries.clear(user.id);
+    if (how === 'backup') auditFor(ctx)('backup code used');
+  }
   on('POST', '/login', { open: true }, async (ctx) => {
     const username = str(ctx.body.username, 'Username', 60).toLowerCase();
     const password = typeof ctx.body.password === 'string' ? ctx.body.password.slice(0, 200) : '';
@@ -44,6 +55,11 @@ export function createApi(db) {
     if (!u || !ok || !u.active) {
       auditFor(ctx)('login failed', username, u?.institution_id ?? null);
       fail(401, 'That username or password is not right.');
+    }
+    if (u.totp_secret) {
+      if (!ctx.body.code) return { needCode: true };
+      ctx.user = u;
+      checkCode(ctx, ctx.body.code);
     }
     loginPair.clear(pair); loginName.clear(username);
     ctx.setSession(startSession(db, u.id));
@@ -74,6 +90,36 @@ export function createApi(db) {
   on('POST', '/me/privacy', { setup: true }, (ctx) => {
     db.run('UPDATE users SET privacy_at = ? WHERE id = ?', Date.now(), ctx.user.id);
     return { ok: true };
+  });
+  // First step: a new key for the app. Nothing changes until a code from the app proves it was saved.
+  on('POST', '/me/two-step/start', { setup: true }, async (ctx) => {
+    const { user } = ctx;
+    if (user.role !== 'admin') fail(403, 'Two-step login is for admins.');
+    if (user.must_change) fail(403, 'Please choose your own password first.');
+    if (user.totp_secret) {
+      if (pwTries.blocked(user.id)) fail(429, 'Too many tries. Please wait 15 minutes.');
+      pwTries.add(user.id);
+      if (!(await checkPassword(String(ctx.body.password ?? '').slice(0, 200), user.password_hash))) fail(400, 'Your password is not right.');
+      pwTries.clear(user.id);
+    }
+    const secret = newSecret();
+    db.run('UPDATE users SET totp_pending = ? WHERE id = ?', secret, user.id);
+    return { secret, uri: otpauth(secret, user.username) };
+  });
+  on('POST', '/me/two-step/confirm', { setup: true }, (ctx) => {
+    const { user } = ctx;
+    if (user.role !== 'admin' || !user.totp_pending) fail(400, 'Please start again.');
+    if (codeTries.blocked(user.id)) fail(429, 'Too many wrong codes. Please wait 15 minutes.');
+    codeTries.add(user.id);
+    const step = matchStep(user.totp_pending, String(ctx.body.code ?? '').replace(/\D/g, ''));
+    if (step === null) fail(400, 'That code is not right. Check that the time on your phone is correct, then try the newest code.');
+    codeTries.clear(user.id);
+    const codes = newBackupCodes();
+    db.run('UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last = ?, backup_codes = ? WHERE id = ?', step, codes.stored, user.id);
+    db.run('DELETE FROM sessions WHERE user_id = ?', user.id);
+    ctx.setSession(startSession(db, user.id));
+    auditFor(ctx)('two-step login set up');
+    return { backupCodes: codes.plain };
   });
   on('GET', '/me/export', {}, (ctx) => {
     const id = ctx.user.id, { tokenHash, ...me } = publicUser(ctx.user);
@@ -412,7 +458,7 @@ export function createApi(db) {
     const args = [`%${q}%`, `%${q}%`, ...(own ? [own] : [])];
     return {
       total: db.get(`SELECT COUNT(*) n FROM users u ${where}`, ...args).n,
-      users: db.all(`SELECT u.id, u.name, u.username, u.role, u.phone, u.active, u.county, u.institution_id AS institutionId, i.name AS institution, u.last_seen AS lastSeen, u.must_change AS mustChange
+      users: db.all(`SELECT u.id, u.name, u.username, u.role, u.phone, u.active, u.county, u.institution_id AS institutionId, i.name AS institution, u.last_seen AS lastSeen, u.must_change AS mustChange, u.totp_secret IS NOT NULL AS twoStep
         FROM users u LEFT JOIN institutions i ON i.id=u.institution_id ${where} ORDER BY u.active DESC, u.name LIMIT 100`, ...args),
     };
   });
@@ -474,6 +520,7 @@ export function createApi(db) {
     }
     const f = userFields(ctx, ctx.body);
     db.run('UPDATE users SET name=?, role=?, institution_id=?, county=?, phone=? WHERE id=?', f.name, f.role, f.institutionId, f.county, f.phone, t.id);
+    if (f.role !== 'admin') clearTwoStep(db, t.id);
     auditFor(ctx)('person changed', `${t.username} (${f.role})`, f.institutionId);
     return { ok: true };
   });
@@ -485,6 +532,15 @@ export function createApi(db) {
     auditFor(ctx)('password reset', t.username, t.institution_id);
     return { name: t.name, username: t.username, password };
   });
+  // For an admin who lost both the phone and the backup codes. They set it up again at the next login.
+  on('POST', '/users/:id/two-step-reset', { roles: ['admin'] }, (ctx) => {
+    const t = managedUser(db, ctx.user, ctx.params.id);
+    clearTwoStep(db, t.id);
+    codeTries.clear(t.id);
+    db.run('DELETE FROM sessions WHERE user_id = ?', t.id);
+    auditFor(ctx)('two-step login reset', t.username, t.institution_id);
+    return { ok: true };
+  });
   // Removes everything personal but keeps scores and attendance, so past totals stay correct.
   on('POST', '/users/:id/erase', { roles: ['admin'] }, async (ctx) => {
     const t = managedUser(db, ctx.user, ctx.params.id), hash = await hashPassword(tempPassword() + tempPassword());
@@ -495,6 +551,7 @@ export function createApi(db) {
       db.run("UPDATE certificates SET name = 'Removed', revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ?", Date.now(), t.id);
       db.run("UPDATE certificates SET issued_by = 'Removed' WHERE course_id IN (SELECT id FROM courses WHERE owner_id = ?)", t.id);
       db.run('DELETE FROM sessions WHERE user_id = ?', t.id);
+      clearTwoStep(db, t.id);
       db.run("UPDATE audit SET actor = 'removed', ip = NULL WHERE actor_id = ?", t.id);
       db.run("UPDATE audit SET detail = replace(detail, ?, 'removed') WHERE detail = ? OR detail LIKE ? || ' (%'", t.username, t.username, t.username);
       db.run("UPDATE users SET name='Removed person', username=?, phone=NULL, active=0, last_seen=NULL, password_hash=? WHERE id=?", 'removed-' + t.id.slice(0, 8), hash, t.id);
@@ -510,7 +567,7 @@ export function createApi(db) {
     const { user } = ctx, { opts } = r;
     if (!opts.open) {
       if (!user) fail(401, 'Please log in.');
-      if (!opts.setup && (user.must_change || !user.privacy_at)) fail(403, 'Please finish setting up your account first.');
+      if (!opts.setup && (user.must_change || !user.privacy_at || needsTwoStep(user))) fail(403, 'Please finish setting up your account first.');
       if (opts.roles && !opts.roles.includes(user.role)) fail(403, 'Your account cannot do this.');
     }
     ctx.params = Object.fromEntries(r.re.exec(ctx.path).slice(1).map((v, i) => [r.keys[i], v]));

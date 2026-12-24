@@ -182,18 +182,21 @@ export async function boot() {
   if (saved && Date.now() - saved.at < OFFLINE_DAYS * 86400e3) {
     state.me = saved.me;
     await loadOutbox();
-    refreshMe().then(() => { emit('status'); flush(); }, () => {});
+    refreshMe().then(() => { emit('status'); if (state.me.needsTwoStep) emit('data'); flush(); }, () => {});
   } else {
     if (saved) await wipe();
     // The cookie may still be good even if this device was cleared.
     await refreshMe().catch(() => {});
   }
 }
-export async function login(username, password) {
-  await request('POST', '/login', { username, password });
+/** Resolves to false when the password was right but a two-step code is needed. */
+export async function login(username, password, code) {
+  const { data } = await request('POST', '/login', { username, password, code });
+  if (data.needCode) return false;
   await wipe(); // never show one person's saved data to another
   await refreshMe();
   flush();
+  return true;
 }
 export async function logout() {
   // Logging out must work offline too, for shared phones. The server is told at the next connection.

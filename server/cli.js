@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { openDb } from './db.js';
 import { hashPassword, tempPassword } from './auth.js';
 import { uuid } from './util.js';
+import { clearTwoStep } from './twostep.js';
 import { seedDemo, DEMO_PASSWORD, DEMO_USERS } from './demo.js';
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -18,9 +19,10 @@ if (cmd === 'admin') {
   if (old && (old.role !== 'admin' || old.institution_id)) { console.error('That username belongs to someone who is not a platform admin.'); process.exit(1); }
   if (old) {
     db.run('UPDATE users SET password_hash = ?, must_change = 1, active = 1 WHERE id = ?', hash, old.id);
+    clearTwoStep(db, old.id);
     db.run('DELETE FROM sessions WHERE user_id = ?', old.id);
   } else db.run("INSERT INTO users(id,username,name,role,password_hash,created_at) VALUES(?,?,?,'admin',?,?)", uuid(), username, name, hash, Date.now());
-  console.log(`${old ? 'Password reset' : 'Admin created'}.\n  Username: ${username}\n  Temporary password: ${password}\nYou will choose a new password when you log in.`);
+  console.log(`${old ? 'Password and two-step login reset' : 'Admin created'}.\n  Username: ${username}\n  Temporary password: ${password}\nYou will choose a new password when you log in.`);
 } else if (cmd === 'backup') {
   if (!existsSync(DB_FILE)) { console.error(`No database at ${DB_FILE}`); process.exit(1); }
   mkdirSync('backups', { recursive: true, mode: 0o700 });

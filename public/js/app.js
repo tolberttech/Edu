@@ -3,6 +3,7 @@ import * as store from './store.js';
 import * as learn from './learn.js';
 import * as teach from './teach.js';
 import * as admin from './admin.js';
+import { setup as twoStepSetup, codeInput } from './twostep.js';
 
 const { state } = store;
 const app = document.getElementById('app');
@@ -52,7 +53,7 @@ const gate = (...kids) => { main = null; app.replaceChildren(h('div', { cls: 'ga
 async function render() {
   const mine = ++turn, path = location.hash.replace(/^#/, '') || '/', fresh = path !== shown;
   if (!state.me && !path.startsWith('/verify')) { shown = path; document.title = 'Log in – Liberia Learns'; return loginPage(); }
-  if (state.me && (state.me.mustChange || !state.me.privacyAccepted)) { shown = path; return state.me.mustChange ? passwordStep() : privacyStep(); }
+  if (state.me && (state.me.mustChange || !state.me.privacyAccepted || state.me.needsTwoStep)) { shown = path; return state.me.mustChange ? passwordStep() : !state.me.privacyAccepted ? privacyStep() : twoStepStep(); }
   const [re, view, keys = []] = ROUTES.find(([r]) => r.test(path)) ?? [/^/, notFound], m = re.exec(path);
   if (state.me && !main) frame();
   if (fresh) dirty = false;
@@ -85,17 +86,45 @@ function passwordInput(name, auto) {
 function loginPage() {
   const [pw, show] = passwordInput('password', 'current-password');
   gate(h('div', { cls: 'stack tight' }, h('h1', { tabindex: '-1' }, 'Liberia Learns'), h('p', { cls: 'soft' }, 'Lessons and training that work even when the internet does not.')),
-    form({ submitLabel: 'Log in', busy: 'Logging in…', cls: 'full', onsubmit: async (d) => { await store.login(d.username.trim(), d.password); main = null; render(); } },
+    form({ submitLabel: 'Log in', busy: 'Logging in…', cls: 'full', onsubmit: async (d) => {
+      const name = d.username.trim();
+      if (!(await store.login(name, d.password))) return codePage(name, d.password);
+      main = null; render();
+    } },
       field('Username', h('input', { name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' })), field('Password', pw), show),
     h('p', { cls: 'soft small' }, 'No account, or forgot your password? Ask the admin at your school or office.'),
     h('p', null, h('a', { href: '#/verify' }, 'Check a certificate')));
+}
+function codePage(username, password) {
+  gate(h('h1', { tabindex: '-1' }, 'Type your code'), h('p', null, 'Open the authenticator app on your phone and type the 6-digit code for Liberia Learns.'),
+    form({ submitLabel: 'Log in', busy: 'Checking…', cls: 'full', onsubmit: async (d) => {
+      if (!d.code.trim()) throw new Error('Please type the code.');
+      if (await store.login(username, password, d.code)) { main = null; render(); }
+    } }, field('Code', codeInput(), 'No phone with you? Type one of your backup codes.')),
+    btn('Back', () => render(), 'text'), h('p', { cls: 'soft small' }, 'Lost your phone and your backup codes? Ask another platform admin to reset your two-step login.'));
+  document.querySelector('[name=code]').focus();
+}
+async function twoStepStep() {
+  const mine = turn;
+  let key; try { key = await store.send('POST', '/me/two-step/start'); } catch (e) { return gate(h('h1', { tabindex: '-1' }, 'Set up two-step login'), h('p', { cls: 'note warn' }, e.message), btn('Try again', () => render(), 'full'), btn('Log out', act(store.logout), 'text')); }
+  if (mine !== turn) return;
+  dirty = true; // a redraw here would throw away the key being saved
+  gate(h('h1', { tabindex: '-1' }, 'Set up two-step login'), h('p', { cls: 'soft' }, 'Admins can see many people\'s information, so your account needs a second lock.'),
+    twoStepSetup(key, () => { dirty = false; main = null; render(); }), btn('Log out', act(store.logout), 'text'));
+}
+/** On the Me page: move to a new phone, or get new backup codes. */
+function twoStepChange() {
+  const [pw, show] = passwordInput('password', 'current-password'), box = h('div', { cls: 'stack' });
+  box.append(h('p', null, `You have ${plural(state.me.backupCodesLeft, 'backup code')} left. Set up again to use a new phone or get new codes. The old ones stop working when you finish.`),
+    form({ submitLabel: 'Set up again', onsubmit: async (d) => { box.replaceChildren(twoStepSetup(await store.send('POST', '/me/two-step/start', d), () => clean(true))); } }, field('Your password', pw), show));
+  return box;
 }
 function passwordForm(after) {
   const [cur, s1] = passwordInput('current', 'current-password'), [next, s2] = passwordInput('next', 'new-password');
   return form({ submitLabel: 'Save new password', onsubmit: async (d) => { await store.send('POST', '/me/password', d); await store.refreshMe(); toast('Your new password is saved.'); after(); } },
     field('Password you have now', cur), s1, field('New password', next, 'At least 8 letters or numbers. Three words you will remember work well.'), s2);
 }
-const passwordStep = () => gate(h('p', { cls: 'soft' }, 'Step 1 of 2'), h('h1', { tabindex: '-1' }, 'Choose your own password'), h('p', null, 'Only you should know it. Do not share it, even with your teacher.'), passwordForm(render), btn('Log out', act(store.logout), 'text'));
+const passwordStep = () => gate(h('p', { cls: 'soft' }, `Step 1 of ${state.me.role === 'admin' ? 3 : 2}`), h('h1', { tabindex: '-1' }, 'Choose your own password'), h('p', null, 'Only you should know it. Do not share it, even with your teacher.'), passwordForm(render), btn('Log out', act(store.logout), 'text'));
 const PRIVACY = () => h('div', { cls: 'text' }, h('h2', null, 'What we keep'), h('ul', null, h('li', null, 'Your name, username, school or office, and phone number if you gave it.'), h('li', null, 'Your lessons, quiz answers, assignments, marks, attendance and certificates.'), h('li', null, 'The time and network address when you log in, to keep accounts safe.')),
   h('h2', null, 'Who can see it'), h('ul', null, h('li', null, 'Your teacher or trainer sees your work in their course.'), h('li', null, 'The admin of your school or office sees your account and course results.'), h('li', null, 'Supervisors see totals only. They do not see your name or your marks.'), h('li', null, 'If you earn a certificate, anyone who has its code can see your name, the course and the date.')),
   h('h2', null, 'On this device'), h('p', null, 'Your lessons and work are saved here so you can learn offline. If you share this phone or computer, log out when you finish.'),
@@ -114,6 +143,7 @@ async function me() {
       bad.length ? [h('h3', null, 'Not accepted'), h('ul', { cls: 'list' }, bad.map((o) => h('li', { cls: 'line' }, h('span', { cls: 'grow stack tight' }, h('strong', null, o.label), h('span', { cls: 'err' }, o.error), o.data.text ? h('details', null, h('summary', null, 'See what you wrote'), h('p', null, o.data.text)) : null), btn('Remove', act(() => store.dismiss(o)), 'text'))))] : null),
     installPrompt ? h('section', { cls: 'stack' }, h('h2', null, 'Put the app on your screen'), h('p', { cls: 'soft' }, 'It opens faster and works without internet.'), h('div', { cls: 'row' }, btn('Install', async () => { await installPrompt.prompt(); installPrompt = null; render(); }, 'line'))) : null,
     h('details', { cls: 'card' }, h('summary', null, 'Change password'), passwordForm(() => clean(true))),
+    u.twoStep ? h('details', { cls: 'card' }, h('summary', null, 'Two-step login'), twoStepChange()) : null,
     h('section', { cls: 'stack' }, h('h2', null, 'Your information'), h('div', { cls: 'row' }, h('a', { cls: 'btn line', href: '#/privacy' }, 'Who sees my information?'), btn('Download my data', act(async () => downloadFile('my-data.json', 'application/json', JSON.stringify(await store.getLive('/me/export'), null, 2))), 'line'), u.role === 'admin' ? h('a', { cls: 'btn line', href: '#/log' }, 'Activity log') : null)),
     h('div', { cls: 'row' }, btn('Log out', act(async () => {
       if (wait.length && !(await ask('You have work that is not sent', `${plural(wait.length, 'item')} will stay on this device. It will be sent the next time you log in here. If this is not your device, connect to the internet and send it first.`, 'Log out anyway', 'danger'))) return;

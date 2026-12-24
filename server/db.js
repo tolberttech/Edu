@@ -103,6 +103,11 @@ export function openDb(file) {
   const raw = new DatabaseSync(file);
   raw.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;');
   raw.exec(SCHEMA);
+  // Columns added after the first release. Existing databases get them on the next start.
+  const have = new Set(raw.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+  for (const [name, type] of [['totp_secret', 'TEXT'], ['totp_pending', 'TEXT'], ['totp_last', 'INTEGER NOT NULL DEFAULT 0'], ['backup_codes', 'TEXT']]) {
+    if (!have.has(name)) raw.exec(`ALTER TABLE users ADD COLUMN ${name} ${type}`);
+  }
   const cache = new Map();
   const prep = (sql) => cache.get(sql) ?? (cache.set(sql, raw.prepare(sql)), cache.get(sql));
   return {
