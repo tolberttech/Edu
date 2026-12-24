@@ -5,7 +5,8 @@ import { code } from './util.js';
 /** Two-step login with an authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds). */
 const STEP = 30e3, B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
-export const needsTwoStep = (u) => u.role === 'admin' && !u.totp_secret;
+export const usesTwoStep = (role) => role === 'admin' || role === 'supervisor';
+export const needsTwoStep = (u) => usesTwoStep(u.role) && !u.totp_secret;
 
 export function newSecret() {
   const bits = [...randomBytes(20)].map((b) => b.toString(2).padStart(8, '0')).join('');

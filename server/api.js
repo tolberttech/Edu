@@ -2,7 +2,7 @@ import { HttpError, fail, uuid, code, str, int, oneOf, date, image, COUNTIES } f
 import { hashPassword, checkPassword, DUMMY_HASH, tempPassword, checkNewPassword, startSession, Limiter } from './auth.js';
 import { isNational, canManageCourse, isEnrolled, managedCourse, managedUser, creatableRoles, reportScope } from './access.js';
 import { applyOps } from './sync.js';
-import { needsTwoStep, newSecret, matchStep, otpauth, newBackupCodes, useCode, clearTwoStep } from './twostep.js';
+import { usesTwoStep, needsTwoStep, newSecret, matchStep, otpauth, newBackupCodes, useCode, clearTwoStep } from './twostep.js';
 
 const STAFF = ['teacher', 'trainer', 'admin'];
 const TEACHING = ['teacher', 'trainer'];
@@ -94,7 +94,7 @@ export function createApi(db) {
   // First step: a new key for the app. Nothing changes until a code from the app proves it was saved.
   on('POST', '/me/two-step/start', { setup: true }, async (ctx) => {
     const { user } = ctx;
-    if (user.role !== 'admin') fail(403, 'Two-step login is for admins.');
+    if (!usesTwoStep(user.role)) fail(403, 'Two-step login is for admins and supervisors.');
     if (user.must_change) fail(403, 'Please choose your own password first.');
     if (user.totp_secret) {
       if (pwTries.blocked(user.id)) fail(429, 'Too many tries. Please wait 15 minutes.');
@@ -108,7 +108,7 @@ export function createApi(db) {
   });
   on('POST', '/me/two-step/confirm', { setup: true }, (ctx) => {
     const { user } = ctx;
-    if (user.role !== 'admin' || !user.totp_pending) fail(400, 'Please start again.');
+    if (!usesTwoStep(user.role) || !user.totp_pending) fail(400, 'Please start again.');
     if (codeTries.blocked(user.id)) fail(429, 'Too many wrong codes. Please wait 15 minutes.');
     codeTries.add(user.id);
     const step = matchStep(user.totp_pending, String(ctx.body.code ?? '').replace(/\D/g, ''));
@@ -520,7 +520,7 @@ export function createApi(db) {
     }
     const f = userFields(ctx, ctx.body);
     db.run('UPDATE users SET name=?, role=?, institution_id=?, county=?, phone=? WHERE id=?', f.name, f.role, f.institutionId, f.county, f.phone, t.id);
-    if (f.role !== 'admin') clearTwoStep(db, t.id);
+    if (!usesTwoStep(f.role)) clearTwoStep(db, t.id);
     auditFor(ctx)('person changed', `${t.username} (${f.role})`, f.institutionId);
     return { ok: true };
   });
@@ -532,7 +532,7 @@ export function createApi(db) {
     auditFor(ctx)('password reset', t.username, t.institution_id);
     return { name: t.name, username: t.username, password };
   });
-  // For an admin who lost both the phone and the backup codes. They set it up again at the next login.
+  // For someone who lost both the phone and the backup codes. They set it up again at the next login.
   on('POST', '/users/:id/two-step-reset', { roles: ['admin'] }, (ctx) => {
     const t = managedUser(db, ctx.user, ctx.params.id);
     clearTwoStep(db, t.id);

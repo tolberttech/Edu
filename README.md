@@ -12,7 +12,7 @@ You need [Node.js](https://nodejs.org) 22.13 or newer. There is nothing else to 
 npm run demo      # makes sample data (again, from scratch) and starts http://localhost:3000
 ```
 
-Every demo account uses the password `palm-river-42`. The two admin accounts also ask you to set up two-step login, so have an authenticator app ready.
+Every demo account uses the password `palm-river-42`. The admin and supervisor accounts also ask you to set up two-step login, so have an authenticator app ready.
 
 | Username | Role | What to look at |
 |---|---|---|
@@ -44,7 +44,7 @@ To see offline mode: log in as `student`, stop the server, then keep learning. S
    ```
 5. Log in, then: **Places** → add a school. **People** → add a class list and print the password slips.
 
-**Admin lost their phone?** They can log in with a backup code. If those are lost too, another platform admin opens **People** → the person → **Reset two-step login**. If there is no other platform admin, run the `npm run admin` command from step 2 again on the server with the same username: it gives a new password and resets two-step login. The server's clock must be right, or codes will be refused.
+**Admin or supervisor lost their phone?** They can log in with a backup code. If those are lost too, a platform admin opens **People** → the person → **Reset two-step login**. If a platform admin is locked out and there is no other one, run the `npm run admin` command from step 2 again on the server with the same username: it gives a new password and resets two-step login. The server's clock must be right, or codes will be refused.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -70,7 +70,7 @@ To see offline mode: log in as `student`, stop the server, then keep learning. S
 
 - Passwords are hashed with scrypt. Wrong tries are limited per person and per connection.
 - Sessions use HttpOnly, SameSite=Strict cookies. Only a hash is stored. They end after 14 days without use, and a password change or reset ends all of them.
-- Admins must use two-step login: a password, then a 6-digit code from an authenticator app. Codes and backup codes work once.
+- Admins and supervisors must use two-step login: a password, then a 6-digit code from an authenticator app. Codes and backup codes work once.
 - New accounts must replace the temporary password. There is no open sign-up.
 - Strict content security policy, protection against requests from other sites, and typed text is never treated as HTML.
 - Photos are checked by content, made smaller on the phone (which also removes the location), and shown only to people allowed to see them.

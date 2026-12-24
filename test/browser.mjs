@@ -118,7 +118,7 @@ async admin(t) {
   });
   await step('two-step setup on a small phone', async () => { const { page: m } = await open(t, 'school'); await m.waitForSelector('canvas.qr'); await shot(m, 'twostep-phone'); });
   await step('supervisor sees county totals', async () => {
-    const { page: v } = await open(t, 'supervisor'); await v.waitForSelector('text=Bong County'); await shot(v, 'supervisor');
+    const { page: v } = await open(t, 'supervisor'); await v.waitForSelector('text=reports for many schools'); await v.fill('[name=code]', codeAt((await v.textContent('#key')).replaceAll(' ', ''), stepNow())); await v.click('text=Turn on two-step login'); await v.click('text=I saved my codes'); await v.waitForSelector('text=Bong County'); await shot(v, 'supervisor');
     assert.ok(!(await v.textContent('body')).includes('Musu'));
   });
 },

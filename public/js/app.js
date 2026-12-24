@@ -101,7 +101,7 @@ function codePage(username, password) {
       if (!d.code.trim()) throw new Error('Please type the code.');
       if (await store.login(username, password, d.code)) { main = null; render(); }
     } }, field('Code', codeInput(), 'No phone with you? Type one of your backup codes.')),
-    btn('Back', () => render(), 'text'), h('p', { cls: 'soft small' }, 'Lost your phone and your backup codes? Ask another platform admin to reset your two-step login.'));
+    btn('Back', () => render(), 'text'), h('p', { cls: 'soft small' }, 'Lost your phone and your backup codes? Ask a platform admin to reset your two-step login.'));
   document.querySelector('[name=code]').focus();
 }
 async function twoStepStep() {
@@ -109,7 +109,7 @@ async function twoStepStep() {
   let key; try { key = await store.send('POST', '/me/two-step/start'); } catch (e) { return gate(h('h1', { tabindex: '-1' }, 'Set up two-step login'), h('p', { cls: 'note warn' }, e.message), btn('Try again', () => render(), 'full'), btn('Log out', act(store.logout), 'text')); }
   if (mine !== turn) return;
   dirty = true; // a redraw here would throw away the key being saved
-  gate(h('h1', { tabindex: '-1' }, 'Set up two-step login'), h('p', { cls: 'soft' }, 'Admins can see many people\'s information, so your account needs a second lock.'),
+  gate(h('h1', { tabindex: '-1' }, 'Set up two-step login'), h('p', { cls: 'soft' }, state.me.role === 'admin' ? 'Admins can see many people\'s information, so your account needs a second lock.' : 'Your account shows reports for many schools, so it needs a second lock.'),
     twoStepSetup(key, () => { dirty = false; main = null; render(); }), btn('Log out', act(store.logout), 'text'));
 }
 /** On the Me page: move to a new phone, or get new backup codes. */
@@ -124,7 +124,7 @@ function passwordForm(after) {
   return form({ submitLabel: 'Save new password', onsubmit: async (d) => { await store.send('POST', '/me/password', d); await store.refreshMe(); toast('Your new password is saved.'); after(); } },
     field('Password you have now', cur), s1, field('New password', next, 'At least 8 letters or numbers. Three words you will remember work well.'), s2);
 }
-const passwordStep = () => gate(h('p', { cls: 'soft' }, `Step 1 of ${state.me.role === 'admin' ? 3 : 2}`), h('h1', { tabindex: '-1' }, 'Choose your own password'), h('p', null, 'Only you should know it. Do not share it, even with your teacher.'), passwordForm(render), btn('Log out', act(store.logout), 'text'));
+const passwordStep = () => gate(h('p', { cls: 'soft' }, `Step 1 of ${STAFF_HOME.includes(state.me.role) ? 3 : 2}`), h('h1', { tabindex: '-1' }, 'Choose your own password'), h('p', null, 'Only you should know it. Do not share it, even with your teacher.'), passwordForm(render), btn('Log out', act(store.logout), 'text'));
 const PRIVACY = () => h('div', { cls: 'text' }, h('h2', null, 'What we keep'), h('ul', null, h('li', null, 'Your name, username, school or office, and phone number if you gave it.'), h('li', null, 'Your lessons, quiz answers, assignments, marks, attendance and certificates.'), h('li', null, 'The time and network address when you log in, to keep accounts safe.')),
   h('h2', null, 'Who can see it'), h('ul', null, h('li', null, 'Your teacher or trainer sees your work in their course.'), h('li', null, 'The admin of your school or office sees your account and course results.'), h('li', null, 'Supervisors see totals only. They do not see your name or your marks.'), h('li', null, 'If you earn a certificate, anyone who has its code can see your name, the course and the date.')),
   h('h2', null, 'On this device'), h('p', null, 'Your lessons and work are saved here so you can learn offline. If you share this phone or computer, log out when you finish.'),

@@ -53,7 +53,7 @@ describe('login', () => {
   });
 });
 
-describe('two-step login for admins', () => {
+describe('two-step login for admins and supervisors', () => {
   let x; before(async () => { x = await start(); }); after(() => x.stop());
   const row = (u) => x.db.get('SELECT * FROM users WHERE username = ?', u), codeFor = (u, d = 0) => codeAt(row(u).totp_secret, stepNow() + d);
   const again = (u) => x.db.run('UPDATE users SET totp_last = 0 WHERE username = ?', u);
@@ -108,6 +108,20 @@ describe('two-step login for admins', () => {
     assert.equal((await boss.post(`/users/${x.ids.school}/two-step-reset`)).status, 200);
     assert.equal(row('school').totp_secret, null);
     assert.ok(!JSON.stringify((await boss.get('/users')).data).includes(row('admin').totp_secret));
+  });
+  test('supervisors need it too, and a platform admin can reset it', async () => {
+    const c = x.client(); await c.post('/login', { username: 'supervisor', password: PW });
+    assert.equal((await c.get('/reports')).status, 403);
+    const { secret } = (await c.post('/me/two-step/start')).data;
+    assert.equal((await c.post('/me/two-step/confirm', { code: codeAt(secret, stepNow()) })).status, 200);
+    assert.equal((await c.get('/reports')).status, 200);
+    assert.deepEqual((await x.client().post('/login', { username: 'supervisor', password: PW })).data, { needCode: true });
+    const boss = await x.login('admin'), id = x.ids.supervisor, edit = (role) => boss.patch(`/users/${id}`, { name: 'Comfort Gaye', role, county: 'Bong', institutionId: x.db.get('SELECT id FROM institutions').id });
+    await edit('admin'); assert.equal(row('supervisor').totp_secret, secret);
+    await edit('supervisor'); assert.equal(row('supervisor').totp_secret, secret);
+    assert.equal((await boss.post(`/users/${id}/two-step-reset`)).status, 200);
+    assert.equal((await c.get('/me')).status, 401);
+    assert.equal(row('supervisor').totp_secret, null);
   });
   test('a database from the first release is upgraded', () => {
     const dir = mkdtempSync(join(tmpdir(), 'edu-')), f = join(dir, 'a.db');
